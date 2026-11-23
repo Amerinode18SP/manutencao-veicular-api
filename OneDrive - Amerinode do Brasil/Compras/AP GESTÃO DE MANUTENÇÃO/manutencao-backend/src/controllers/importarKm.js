@@ -402,12 +402,21 @@ async function avisarRenovarSSO(diasRestantes) {
 // ⚠️ Essa segunda tentativa É a renovação de 90 dias: a pessoa cola o código novo
 // no Railway, mas o banco ainda guarda o velho — sem ela, a renovação não pegaria
 // e o guia da usuária estaria mentindo.
-async function conectarSSO() {
+// `preferirAmbiente` inverte a ordem: tenta primeiro o código do Railway.
+//
+// POR QUE EXISTE. A ordem normal (banco primeiro) é a certa no dia a dia — o
+// token do banco é o que está em uso e rotaciona a cada chamada. Mas na
+// RENOVAÇÃO ela engana: a pessoa captura o código novo, cola no Railway, roda o
+// teste, e o sistema conecta com o código ANTIGO, que ainda vale por mais alguns
+// dias. Responde "conectado: true", o relógio dos ~90 dias não reinicia, e não há
+// como a pessoa saber se a captura dela prestou. Aconteceu em 23/11/2026, a um
+// dia do vencimento.
+async function conectarSSO(preferirAmbiente = false) {
   const doBanco = await refreshSSOdoBanco()
   const doAmbiente = refreshSSOdoAmbiente()
-  const tentativas = []
-  if (doBanco) tentativas.push({ token: doBanco, origem: 'banco' })
-  if (doAmbiente && doAmbiente !== doBanco) tentativas.push({ token: doAmbiente, origem: 'ambiente' })
+  const tBanco    = doBanco ? { token: doBanco, origem: 'banco' } : null
+  const tAmbiente = (doAmbiente && doAmbiente !== doBanco) ? { token: doAmbiente, origem: 'ambiente' } : null
+  const tentativas = (preferirAmbiente ? [tAmbiente, tBanco] : [tBanco, tAmbiente]).filter(Boolean)
   if (!tentativas.length) { const e = new Error('refresh_ausente'); e.status = 412; throw e }
 
   let ultimoErro = null
@@ -830,7 +839,13 @@ async function loginAutomatico(_req, res) {
 // POST /api/km/sso — cria a sessão pela Conta Edenred, sem colar cURL e sem
 // passar por tela de login. Serve para testar a configuração e para reconectar
 // na hora. NUNCA devolve o token nem o cookie — só o resultado.
-async function loginSSO(_req, res) {
+// POST /api/km/sso            → conecta com o código em uso (dia a dia)
+// POST /api/km/sso?novo=1     → conecta com o código recém-colado no Railway.
+//   É o teste que a pessoa roda DEPOIS de renovar: sem ele, o sistema usaria o
+//   código antigo (que ainda vale alguns dias), responderia "conectado" e ela
+//   iria embora achando que renovou.
+async function loginSSO(req, res) {
+  const novo = ['1', 'true', 'sim'].includes(String((req.query && req.query.novo) || '').toLowerCase())
   const refresh = await getRefreshSSO()
   if (!refresh) {
     return res.status(412).json({
@@ -840,8 +855,14 @@ async function loginSSO(_req, res) {
     })
   }
   try {
-    const r = await conectarSSO()
-    res.json({ ok: true, conectado: true, refresh_rotacionado: !!r.rotacionou, etapas_da_ponte: r.etapas })
+    const r = await conectarSSO(novo)
+    // `validade` devolve o vencimento DEPOIS da conexão: é a única forma de a
+    // pessoa confirmar que a renovação pegou, sem precisar de outra chamada.
+    res.json({
+      ok: true, conectado: true,
+      refresh_rotacionado: !!r.rotacionou, etapas_da_ponte: r.etapas,
+      validade: await validadeSSO()
+    })
   } catch (err) {
     res.status(err.status || 500).json({
       error: err.message,

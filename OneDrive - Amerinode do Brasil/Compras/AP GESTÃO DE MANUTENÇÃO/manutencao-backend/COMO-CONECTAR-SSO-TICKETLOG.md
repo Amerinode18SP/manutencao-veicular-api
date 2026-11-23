@@ -93,10 +93,15 @@ O Railway republica sozinho. Espere ~2 minutos.
 No PowerShell (repare no **`.exe`** — sem ele o Windows chama outro programa):
 
 ```
-curl.exe -s -X POST https://manutencao-veicular-api-production.up.railway.app/api/km/sso
+curl.exe -s -X POST "https://manutencao-veicular-api-production.up.railway.app/api/km/sso?novo=1"
 ```
 
-- **`{"ok":true,"conectado":true}`** → pronto. O KM volta a atualizar sozinho, e
+> O **`?novo=1`** nao e detalhe: sem ele o sistema conecta com o codigo ANTIGO
+> (que ainda vale alguns dias), responde `conectado: true` e o relogio dos ~90
+> dias NAO reinicia — voce iria embora achando que renovou. Aconteceu em
+> 23/11/2026, a um dia do vencimento.
+
+- **`{"ok":true,"conectado":true}`** com `"dias_restantes":90` em `validade` → pronto. O KM volta a atualizar sozinho, e
   o sistema se reconecta sem ninguém por perto pelos próximos ~90 dias.
 - **`"refresh_expirado":true`** → o código copiado já não vale. Refaça do passo 1.
 - **`"ponte_nao_firmou"`** → o código foi aceito pela Edenred, mas o portal antigo
