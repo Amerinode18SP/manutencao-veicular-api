@@ -426,7 +426,13 @@ async function conectarSSO(preferirAmbiente = false) {
       await salvarCookieSessao(r.cookie)
       await marcarKeepalive('ok')
       try { await supabase.from('config_sistema').update({ km_sync_ultimo_status: 'ok' }).eq('id', 1) } catch {}
-      if (t.origem === 'ambiente') await salvarRefreshSSO(t.token) // semente vira o token em uso
+      // A semente do ambiente só vira o token em uso quando NÃO houve rotação.
+      // ⚠️ Sem o `!r.rotacionou` isto apagava o token recém-rotacionado (que o
+      // aoRotacionar acabou de gravar) e punha no lugar a semente — que a Edenred
+      // tinha acabado de INVALIDAR, porque ela mata o código anterior a cada uso.
+      // Resultado: a conexão dava certo e morria na verificação seguinte, com
+      // "expirado" para sempre. Queimou as duas renovações de 24/11/2026.
+      if (t.origem === 'ambiente' && !r.rotacionou) await salvarRefreshSSO(t.token)
       await marcarConexaoSSO(t.origem === 'ambiente')              // captura nova reinicia os 90 dias
       return r
     } catch (e) {
@@ -441,12 +447,20 @@ async function conectarSSO(preferirAmbiente = false) {
 
 async function salvarRefreshSSO(token) {
   if (!token) return
+  // Gravar aqui não é detalhe: a Edenred mata o código anterior a cada uso, então
+  // este token é o ÚNICO que ainda vale. Perder a gravação mata a integração, e o
+  // sintoma (sessão que não levanta mais) aparece longe da causa.
   try {
-    await supabase.from('config_sistema').update({ ticketlog_sso_refresh: token }).eq('id', 1)
+    // `update` do supabase devolve o erro em vez de lançar — sem olhar `error`,
+    // uma falha de gravação passaria por sucesso.
+    const { error } = await supabase.from('config_sistema')
+      .update({ ticketlog_sso_refresh: token }).eq('id', 1)
+    if (error) throw error
   } catch (e) {
-    // Se cair aqui, a próxima renovação vai usar um refresh já queimado. Grita no
-    // log porque o sintoma (sessão que não levanta mais) aparece longe da causa.
-    console.warn('[km] NÃO gravou o refresh token novo — rodar scripts/km-sso.sql:', e.message)
+    console.error('[km] NÃO gravou o refresh token novo — a integração vai parar. Rodar scripts/km-sso.sql:', e.message)
+    // Marca na tela que a falha foi de GRAVAÇÃO, e não do código em si: os dois
+    // terminam em "a sessão não levanta", mas a solução é bem diferente.
+    try { await marcarKeepalive('erro_gravacao') } catch (_) { /* o log acima é a garantia */ }
   }
 }
 
