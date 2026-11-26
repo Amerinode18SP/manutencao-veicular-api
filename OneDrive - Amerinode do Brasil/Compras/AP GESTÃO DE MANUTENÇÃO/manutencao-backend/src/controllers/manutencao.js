@@ -2,6 +2,8 @@ const supabase = require('../supabase')
 const XLSX     = require('xlsx')
 // Regra da placa: um lugar só (ver o aviso em utils/placa.js).
 const { normPlaca, placaValida, erroPlacaCom } = require('../utils/placa')
+// Regra da data da ordem: um lugar só (ver o aviso em utils/dataOrdem.js).
+const { dataFutura, erroDataFutura } = require('../utils/dataOrdem')
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function parseData(valor) {
@@ -339,6 +341,7 @@ async function converterEmOrdem(req, res) {
 
     // Criar uma linha de ordem por item
     const dataOrdem = parseData(data_ordem) || new Date().toISOString().split('T')[0]
+    if (dataFutura(dataOrdem)) return res.status(400).json({ error: erroDataFutura(dataOrdem) })
     const ordensCriadas = []
     for (const it of listaItens) {
       const ordemPayload = {

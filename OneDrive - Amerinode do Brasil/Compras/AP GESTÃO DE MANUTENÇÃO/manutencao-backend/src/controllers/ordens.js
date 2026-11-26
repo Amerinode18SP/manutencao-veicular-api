@@ -1,6 +1,8 @@
 const supabase = require('../supabase')
 // Regra da placa: um lugar só (ver o aviso em utils/placa.js).
 const { normPlaca, placaValida, erroPlacaCom } = require('../utils/placa')
+// Regra da data da ordem: um lugar só (ver o aviso em utils/dataOrdem.js).
+const { dataFutura, erroDataFutura } = require('../utils/dataOrdem')
 
 // Tenta operação; se Postgres reportar coluna ausente, refaz sem ela.
 async function tentarSemColunaFaltante(payload, fn) {
@@ -87,6 +89,7 @@ async function criar(req, res) {
     // Criar ordem CRIA o veículo (upsert por placa). Placa errada aqui nasce
     // como veículo novo no cadastro — ver o aviso em utils/placa.js.
     if (!placaValida(placa)) return res.status(400).json({ error: erroPlacaCom(placa) })
+    if (dataFutura(data_ordem)) return res.status(400).json({ error: erroDataFutura(data_ordem) })
     const veiculoPayload = { placa: normPlaca(placa), localidade, km_atual, proxima_revisao }
     if (observacao_veiculo !== undefined) veiculoPayload.observacao = observacao_veiculo
     const { data: veiculoData, error: veiculoErr } = await tentarSemColunaFaltante(
@@ -174,6 +177,11 @@ async function atualizar(req, res) {
     const colunasOrdem = ['supervisor','num_ordem','link_ordem','nota_fiscal','data_ordem','categoria','item','valor_item','quantidade','valor_total','status','origem','observacao']
     for (const col of colunasOrdem) {
       if (body[col] !== undefined) camposOrdem[col] = body[col]
+    }
+    // Vale na EDIÇÃO também: foi editando que a data errada seria consertada, e
+    // seria editando que uma nova entraria.
+    if (dataFutura(camposOrdem.data_ordem)) {
+      return res.status(400).json({ error: erroDataFutura(camposOrdem.data_ordem) })
     }
 
     if (camposOrdem.valor_item !== undefined || camposOrdem.quantidade !== undefined) {

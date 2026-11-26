@@ -2,6 +2,8 @@ const XLSX     = require('xlsx')
 const supabase = require('../supabase')
 // Regra da placa: um lugar só (ver o aviso em utils/placa.js).
 const { normPlaca, placaValida, erroPlacaCom } = require('../utils/placa')
+// Regra da data da ordem: um lugar só (ver o aviso em utils/dataOrdem.js).
+const { dataFutura, erroDataFutura } = require('../utils/dataOrdem')
 
 // Normaliza nomes de colunas: remove acentos, espaços → underscore, lowercase
 function normalizarChave(str) {
@@ -85,6 +87,13 @@ async function importar(req, res) {
       // carro fantasma. A placa vai escrita no erro para achar a linha no arquivo.
       if (!placaValida(r.placa)) {
         erros.push({ linha: lin, erro: erroPlacaCom(r.placa) })
+        continue
+      }
+
+      // Data futura PULA a linha em vez de derrubar a planilha inteira: o resto
+      // do arquivo costuma estar bom, e o relatório de erros diz qual conferir.
+      if (dataFutura(r.data_ordem)) {
+        erros.push({ linha: lin, erro: erroDataFutura(r.data_ordem) })
         continue
       }
 
